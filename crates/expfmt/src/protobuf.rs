@@ -34,6 +34,7 @@ pub struct DecodeError(ParseError);
 /// native histograms with custom buckets.
 pub struct ProtobufSamples<'input> {
     parser: ProtobufParser<'input>,
+    failed: bool,
 }
 
 impl<'input> ProtobufSamples<'input> {
@@ -41,14 +42,21 @@ impl<'input> ProtobufSamples<'input> {
     pub fn new(input: &'input [u8]) -> Self {
         Self {
             parser: ProtobufParser::new(input),
+            failed: false,
         }
     }
 
-    /// Advances to the next sample, or returns `Ok(None)` at EOF.
+    /// Advances to the next sample. Returns `Ok(None)` at EOF or after an error.
     ///
-    /// Stop reading this scrape if a decode error is returned.
+    /// A decode error is returned once. The cursor does not attempt to resynchronize.
     pub fn next_sample(&mut self) -> Result<Option<Sample<'_>>, DecodeError> {
-        while let Some(entry) = self.parser.next_entry().map_err(DecodeError)? {
+        if self.failed {
+            return Ok(None);
+        }
+        while let Some(entry) = self.parser.next_entry().map_err(|err| {
+            self.failed = true;
+            DecodeError(err)
+        })? {
             let (timestamp_ms, value) = match entry {
                 Entry::Series => {
                     let (_, timestamp, value) = self.parser.series();

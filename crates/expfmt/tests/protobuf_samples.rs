@@ -17,10 +17,11 @@
 
 use prometheus_expfmt::protobuf::{CounterResetHint, HistogramRef, ProtobufSamples, SampleValue};
 
+const BODY: &[u8] = include_bytes!("../../../testdata/textparse/TestProtobufParse.pb");
+
 #[test]
 fn reads_samples_from_the_go_reference_scrape() {
-    let body = include_bytes!("../../../testdata/textparse/TestProtobufParse.pb");
-    let mut reader = ProtobufSamples::new(body);
+    let mut reader = ProtobufSamples::new(BODY);
 
     let sample = reader.next_sample().unwrap().unwrap();
     assert_eq!(sample.value, SampleValue::Scalar(1.0));
@@ -53,7 +54,19 @@ fn reads_samples_from_the_go_reference_scrape() {
 }
 
 #[test]
-fn invalid_frame_is_not_eof() {
+fn invalid_length_prefix_is_reported_once() {
     let mut reader = ProtobufSamples::new(b"\x80");
     assert!(reader.next_sample().is_err());
+    assert!(reader.next_sample().unwrap().is_none());
+    assert!(reader.next_sample().unwrap().is_none());
+}
+
+#[test]
+fn malformed_family_stops_before_the_next_valid_family() {
+    // A complete frame containing an invalid protobuf tag, followed by valid families.
+    // The decoder can consume the bad frame, so stopping is not a side effect of EOF.
+    let body = [&[0x01, 0x00], BODY].concat();
+    let mut reader = ProtobufSamples::new(&body);
+    assert!(reader.next_sample().is_err());
+    assert!(reader.next_sample().unwrap().is_none());
 }
